@@ -66,9 +66,32 @@ button.btn-orange { background: #FF9800; color: white; border: none; }
   table { page-break-inside: auto; }
   tr { page-break-inside: avoid; }
 }
+#syncSpinnerOverlay {
+  display: none;
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(255,255,255,0.85);
+  z-index: 20000;
+  align-items: center; justify-content: center;
+  flex-direction: column;
+}
+#syncSpinnerOverlay .spinner {
+  width: 48px; height: 48px;
+  border: 5px solid #e0e0e0;
+  border-top: 5px solid #1565c0;
+  border-radius: 50%;
+  animation: syncspin 0.8s linear infinite;
+}
+#syncSpinnerOverlay .spinner-label {
+  margin-top: 12px; font-weight: 600; color: #444; font-size: 14px;
+}
+@keyframes syncspin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
+<div id="syncSpinnerOverlay">
+  <div class="spinner"></div>
+  <div class="spinner-label">Syncing with spreadsheet…</div>
+</div>
 <div class="container">
 <div class="header">
 <h1>Zottola Fab Shop Tracker</h1>
@@ -774,7 +797,13 @@ function updateSyncStatusDisplay() {
 }
 
 async function init() {
-  await syncFromGoogleSheets();
+  const spinner = document.getElementById('syncSpinnerOverlay');
+  if (spinner) spinner.style.display = 'flex';
+  try {
+    await syncFromGoogleSheets();
+  } finally {
+    if (spinner) spinner.style.display = 'none';
+  }
   applyTempEntries();
   renderSelects();
   updateSettingsCounts();
@@ -1507,6 +1536,13 @@ function saveAllChanges() {
 
 function updateSummaryView() {
   const selectedEmp = document.getElementById('summaryEmp').value;
+  // Keep the Add Entry form's Employee field tied to "View for" — if the form
+  // is currently open, changing the employee up here should update it down
+  // there too, not just the next time the form is freshly opened.
+  const addForm = document.getElementById('addEntryForm');
+  if (addForm && addForm.style.display !== 'none') {
+    document.getElementById('addEmpDisplay').value = selectedEmp || '';
+  }
   const mondayStr = document.getElementById('summaryDate').value;
   const con = document.getElementById('summaryContent');
   con.innerHTML = '';
