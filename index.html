@@ -693,55 +693,67 @@ function updateWeekView() {
 
 
 // Cloud sync from Google Sheets via proxy
+// Google Apps Script occasionally hangs rather than erroring outright —
+// without a hard timeout, one stuck request could stall the whole sync (and
+// the loading spinner) indefinitely. 8s is generous for a normal response
+// but short enough that a hung request fails fast and falls back to local data.
+function fetchWithTimeout(url, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
 async function syncFromGoogleSheets() {
   const proxyUrl = 'https://script.google.com/macros/s/AKfycbxm1HYg9rAZPJo50GE5jem__NKZoK7EdlUN6xr_SIZcqoGrEJME7NMxOQemgfvwarR8KA/exec';
   let hadCoreFailure = false;
   let firstError = null;
   let employeesSynced = false;
 
-  // Fetch Projects
-  try {
-    const projectsResponse = await fetch(proxyUrl + '?action=getProjects');
-    const projectsJson = await projectsResponse.json();
-    if (projectsJson.success && projectsJson.data.length > 0) {
-      localStorage.setItem('zottola_projects', JSON.stringify(projectsJson.data));
-      projects = projectsJson.data.slice(); // keep the in-memory list in sync too, not just localStorage
-    }
-  } catch (err) { hadCoreFailure = true; firstError = firstError || err; }
+  // Fire all four requests in parallel instead of awaiting them one at a
+  // time — each Apps Script call has real round-trip latency (cold start +
+  // Sheet read), so doing them sequentially made total sync time the SUM of
+  // all four instead of just the slowest one. Each endpoint keeps its own
+  // independent success/failure handling, same as before.
+  const [projectsResult, workTypesResult, pwResult, employeesResult] = await Promise.allSettled([
+    fetchWithTimeout(proxyUrl + '?action=getProjects').then(r => r.json()),
+    fetchWithTimeout(proxyUrl + '?action=getWorkTypes').then(r => r.json()),
+    fetchWithTimeout(proxyUrl + '?action=getPWProjects').then(r => r.json()),
+    fetchWithTimeout(proxyUrl + '?action=getEmployees').then(r => r.json()),
+  ]);
 
-  // Fetch Work Types
-  try {
-    const workTypesResponse = await fetch(proxyUrl + '?action=getWorkTypes');
-    const workTypesJson = await workTypesResponse.json();
-    if (workTypesJson.success && workTypesJson.data.length > 0) {
-      localStorage.setItem('zottola_workTypes', JSON.stringify(workTypesJson.data));
-      workTypes = workTypesJson.data.slice();
-    }
-  } catch (err) { hadCoreFailure = true; firstError = firstError || err; }
+  // Projects
+  if (projectsResult.status === 'fulfilled' && projectsResult.value.success && projectsResult.value.data.length > 0) {
+    localStorage.setItem('zottola_projects', JSON.stringify(projectsResult.value.data));
+    projects = projectsResult.value.data.slice(); // keep the in-memory list in sync too, not just localStorage
+  } else if (projectsResult.status === 'rejected') {
+    hadCoreFailure = true; firstError = firstError || projectsResult.reason;
+  }
 
-  // Fetch PW Projects
-  try {
-    const pwResponse = await fetch(proxyUrl + '?action=getPWProjects');
-    const pwJson = await pwResponse.json();
-    if (pwJson.success) {
-      localStorage.setItem('zottola_pwProjects', JSON.stringify(pwJson.data));
-    }
-  } catch (err) { hadCoreFailure = true; firstError = firstError || err; }
+  // Work Types
+  if (workTypesResult.status === 'fulfilled' && workTypesResult.value.success && workTypesResult.value.data.length > 0) {
+    localStorage.setItem('zottola_workTypes', JSON.stringify(workTypesResult.value.data));
+    workTypes = workTypesResult.value.data.slice();
+  } else if (workTypesResult.status === 'rejected') {
+    hadCoreFailure = true; firstError = firstError || workTypesResult.reason;
+  }
 
-  // Fetch Employees. Kept isolated from the rest on purpose: the proxy may
-  // not have a 'getEmployees' action deployed yet, in which case this should
+  // PW Projects
+  if (pwResult.status === 'fulfilled' && pwResult.value.success) {
+    localStorage.setItem('zottola_pwProjects', JSON.stringify(pwResult.value.data));
+  } else if (pwResult.status === 'rejected') {
+    hadCoreFailure = true; firstError = firstError || pwResult.reason;
+  }
+
+  // Employees. Kept isolated from the rest on purpose: the proxy may not
+  // have a 'getEmployees' action deployed yet, in which case this should
   // quietly fall back to the local/default list rather than reporting the
   // ENTIRE sync as failed when Projects/WorkTypes/PW just succeeded above.
-  try {
-    const employeesResponse = await fetch(proxyUrl + '?action=getEmployees');
-    const employeesJson = await employeesResponse.json();
-    if (employeesJson.success && employeesJson.data.length > 0) {
-      localStorage.setItem('zottola_employees', JSON.stringify(employeesJson.data));
-      employees = employeesJson.data.slice();
-      employeesSynced = true;
-    }
-  } catch (err) {
-    console.log('Employee sync not available yet (getEmployees action may not be deployed on the proxy) — using local employee list', err);
+  if (employeesResult.status === 'fulfilled' && employeesResult.value.success && employeesResult.value.data.length > 0) {
+    localStorage.setItem('zottola_employees', JSON.stringify(employeesResult.value.data));
+    employees = employeesResult.value.data.slice();
+    employeesSynced = true;
+  } else if (employeesResult.status === 'rejected') {
+    console.log('Employee sync not available yet (getEmployees action may not be deployed on the proxy) — using local employee list', employeesResult.reason);
   }
 
   if (hadCoreFailure) {
