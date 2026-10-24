@@ -60,6 +60,7 @@ button.btn-orange { background: #FF9800; color: white; border: none; }
   #summary.tab-content { display: block !important; }
   #summary #summaryContent { display: block !important; }
   #summaryContent table th:last-child, #summaryContent table td:last-child { display: none; } /* Actions column doesn't belong on paper */
+  .day-row-actions { display: none !important; } /* same for the By-day edit/delete buttons */
   .print-header { display: block !important; margin-bottom: 1rem; }
   .print-header h2 { font-size: 18px; margin-bottom: 4px; }
   .print-header .print-subtitle { font-size: 13px; color: #666; }
@@ -1009,8 +1010,7 @@ function updateSummary() {
 
 // Track changes for Summary tab
 let pendingRowChanges = {}; // {rowKey: {date,emp,oldProj,oldWt,oldCat,newProj,newWt,newCat,hours}} - staged edits (yellow)
-let pendingDeletions = {}; // {rowKey: {date,emp,proj,wt,cat}} - staged deletions (red)
-let summaryViewMode = 'flat'; // 'flat' (default, fully editable) or 'day' (collapsible, read-only)
+let summaryViewMode = 'flat'; // 'flat' (default) or 'day' (collapsible); both have edit + delete buttons
 
 function setSummaryViewMode(mode) {
   summaryViewMode = mode;
@@ -1081,8 +1081,9 @@ function buildDayViewHtml(emp, empDataForEmp, pwProjectsList) {
     rows.forEach(r => {
       const rt = r.catData.office + r.catData.shop + r.catData.travel + r.catData.onsite + r.catData.onsiteP;
       const isPW = pwProjectsList.includes(r.proj);
-      html += `<div style="border-top: 1px solid #e0e0e0;">
-        <button type="button" onclick="toggleRowRemarks(this)" aria-expanded="false" style="width:100%; display:grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1.4fr) repeat(4, minmax(0,0.8fr)) minmax(0,0.8fr); gap:4px; align-items:center; padding:6px 12px; background:none; border:none; cursor:pointer; font-size:12px; text-align:left;">
+      html += `<div data-date="${escAttr(date)}" data-emp="${escAttr(emp)}" data-proj="${escAttr(r.proj)}" data-wt="${escAttr(r.workType)}" data-cat="${escAttr(r.cat)}" style="border-top: 1px solid #e0e0e0;">
+        <div style="display:flex; align-items:center;">
+        <button type="button" onclick="toggleRowRemarks(this)" aria-expanded="false" style="flex:1; min-width:0; display:grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1.4fr) repeat(4, minmax(0,0.8fr)) minmax(0,0.8fr); gap:4px; align-items:center; padding:6px 12px; background:none; border:none; cursor:pointer; font-size:12px; text-align:left;">
           <span style="${isPW ? 'color:#c62828; font-weight:600;' : ''}">${r.proj}</span>
           <span style="color:#666;">${r.workType}</span>
           <span style="text-align:right;">${r.catData.office > 0 ? r.catData.office.toFixed(2) : '—'}</span>
@@ -1091,6 +1092,11 @@ function buildDayViewHtml(emp, empDataForEmp, pwProjectsList) {
           <span style="text-align:right;">${r.catData.onsite > 0 ? r.catData.onsite.toFixed(2) : '—'}</span>
           <span style="text-align:right; font-weight:600;">${rt.toFixed(2)}</span>
         </button>
+        <div class="day-row-actions" style="display:flex; gap:4px; padding-right:8px; white-space:nowrap;">
+          <button type="button" onclick="editRowFromDayView(this.closest('[data-date]'))" title="Edit this entry" style="width:26px; height:26px; padding:0; border:1px solid #ccc; border-radius:4px; background:#fff; cursor:pointer;">✎</button>
+          <button type="button" onclick="deleteRowNow(this.closest('[data-date]'))" title="Delete this entry" style="width:26px; height:26px; padding:0; border:1px solid #e57373; border-radius:4px; background:#fff; color:#c62828; cursor:pointer;">🗑</button>
+        </div>
+        </div>
         <div style="display:none; padding:6px 12px 10px 12px; font-size:12px; color:#666;">${r.cat ? escAttr(r.cat) : 'No remarks'}</div>
       </div>`;
     });
@@ -1207,7 +1213,6 @@ function addNewEntry() {
   localStorage.setItem(`zottola_hours_${dateKey}`, JSON.stringify(dateData));
   hideAddEntryForm();
   pendingRowChanges = {};
-  pendingDeletions = {};
   updateUnifiedSaveVisibility();
   updateSummaryView();
 }
@@ -1251,7 +1256,7 @@ function renderRowActions(tr) {
   delBtn.textContent = '🗑';
   delBtn.title = 'Delete this entry';
   delBtn.style.cssText = 'width:26px; height:26px; border:1px solid #e57373; border-radius:4px; background:#fff; color:#c62828; cursor:pointer;';
-  delBtn.addEventListener('click', () => stageDeleteRow(tr));
+  delBtn.addEventListener('click', () => deleteRowNow(tr));
 
   actionsCell.appendChild(editBtn);
   actionsCell.appendChild(delBtn);
@@ -1295,14 +1300,6 @@ function renderRowFromState(tr) {
   const key = rowKeyFor(tr);
   const cells = tr.children;
 
-  if (pendingDeletions[key]) {
-    paintRowCells(tr, tr.dataset.date, tr.dataset.proj, tr.dataset.wt, tr.dataset.cat, originalHoursOf(tr));
-    tr.style.background = '#fdecea';
-    for (let i = 1; i <= 9; i++) cells[i].style.background = '';
-    renderDeletedRowActions(tr);
-    return;
-  }
-
   if (pendingRowChanges[key]) {
     const p = pendingRowChanges[key];
     paintRowCells(tr, p.newDate, p.newProj, p.newWt, p.newCat, p.hours);
@@ -1316,26 +1313,9 @@ function renderRowFromState(tr) {
   renderRowActions(tr);
 }
 
-function renderDeletedRowActions(tr) {
-  const cells = tr.children;
-  const actionsCell = cells[cells.length - 1];
-  actionsCell.innerHTML = '';
-  const undoBtn = document.createElement('button');
-  undoBtn.type = 'button';
-  undoBtn.textContent = 'Undo';
-  undoBtn.title = 'Undo delete';
-  undoBtn.style.cssText = 'padding:4px 10px; border:1px solid #c62828; border-radius:4px; background:#fff; color:#c62828; cursor:pointer; font-size:12px; font-weight:600;';
-  undoBtn.addEventListener('click', () => {
-    delete pendingDeletions[rowKeyFor(tr)];
-    renderRowFromState(tr);
-    updateUnifiedSaveVisibility();
-  });
-  actionsCell.appendChild(undoBtn);
-}
-
 function updateUnifiedSaveVisibility() {
   const formOpen = document.getElementById('addEntryForm').style.display !== 'none';
-  const anyPending = Object.keys(pendingRowChanges).length > 0 || Object.keys(pendingDeletions).length > 0;
+  const anyPending = Object.keys(pendingRowChanges).length > 0;
   document.getElementById('unifiedSaveBtn').style.display = (formOpen || anyPending) ? 'inline-block' : 'none';
 }
 
@@ -1357,7 +1337,7 @@ function handleUnifiedSave() {
     }
   }
 
-  const anyPending = Object.keys(pendingRowChanges).length > 0 || Object.keys(pendingDeletions).length > 0;
+  const anyPending = Object.keys(pendingRowChanges).length > 0;
   if (anyPending) {
     saveAllChanges();
   }
@@ -1481,26 +1461,72 @@ function stageRowEdit(tr) {
 
   const key = rowKeyFor(tr); // always keyed off the true original, not any prior staged value
   pendingRowChanges[key] = { date, emp, oldProj, oldWt, oldCat, newDate, newProj, newWt, newCat, hours };
-  delete pendingDeletions[key];
 
   renderRowFromState(tr);
   updateUnifiedSaveVisibility();
 }
 
-// Stages a delete: whole row turns red, Actions collapses to a single Undo
-// button, and nothing is removed from storage until Save Changes is clicked.
-function stageDeleteRow(tr) {
-  const key = rowKeyFor(tr);
-  delete pendingRowChanges[key];
-  pendingDeletions[key] = { date: tr.dataset.date, emp: tr.dataset.emp, proj: tr.dataset.proj, wt: tr.dataset.wt, cat: tr.dataset.cat };
-  renderRowFromState(tr);
+// Deletes one entry immediately (after a confirm). Works on either a Flat-list
+// <tr> or a By-day row <div> — both carry the same data-date/emp/proj/wt/cat
+// attributes. The pre-delete state is snapshotted first (zottola_backup_predelete)
+// so a mistaken delete can still be recovered, then the normal 'latest' backup is
+// refreshed so Backup-to-Drive reflects the deletion.
+function deleteRowNow(el) {
+  if (!el) return;
+  const { date, emp, proj, wt, cat } = el.dataset;
+  const hrs = ['office', 'shop', 'travel', 'onsite', 'onsitep']
+    .reduce((sum, k) => sum + (parseFloat(el.dataset[k]) || 0), 0);
+  const hrsTxt = hrs > 0 ? `\n${hrs.toFixed(2)}h` : '';
+  if (!confirm(`Delete this entry?\n\n${emp} — ${formatDateWithDay(date)}\n${proj} / ${wt}${cat ? '\nRemarks: ' + cat : ''}${hrsTxt}\n\nA backup is taken first.`)) return;
+
+  // Pre-delete snapshot (single slot, overwritten by the next delete).
+  const snap = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k.startsWith('zottola_hours_')) snap[k] = localStorage.getItem(k);
+  }
+  localStorage.setItem('zottola_backup_predelete', JSON.stringify({
+    timestamp: new Date().toISOString(),
+    deviceName: getDeviceName(),
+    note: `Before deleting ${emp} | ${date} | ${proj} | ${wt} | ${cat}`,
+    data: snap
+  }));
+
+  const dayData = JSON.parse(localStorage.getItem(getStorageKey(date))) || {};
+  ['Office', 'Shop', 'Travel', 'Onsite', 'OnsiteP'].forEach(ht => {
+    delete dayData[`${emp}|${proj}|${ht}|${wt}|${cat}`];
+  });
+  localStorage.setItem(getStorageKey(date), JSON.stringify(dayData));
+  backupData();
+
+  // Re-render, but keep any OTHER row edits the user has staged but not saved yet
+  // (updateSummaryView clears the staging area).
+  const staged = pendingRowChanges;
+  const deletedKey = rowKeyFor(el);
+  delete staged[deletedKey];
+  updateSummaryView();
+  pendingRowChanges = staged;
+  document.querySelectorAll('#summaryContent tr[data-date]').forEach(tr => {
+    if (pendingRowChanges[rowKeyFor(tr)]) renderRowFromState(tr);
+  });
   updateUnifiedSaveVisibility();
+}
+
+// By-day rows have no inline editor, so ✎ there flips to Flat list and opens
+// the same editor on the matching row.
+function editRowFromDayView(el) {
+  if (!el) return;
+  const key = rowKeyFor(el);
+  setSummaryViewMode('flat');
+  const tr = [...document.querySelectorAll('#summaryContent tr[data-date]')].find(r => rowKeyFor(r) === key);
+  if (tr) {
+    editRow(tr);
+    tr.scrollIntoView({ block: 'center' });
+  }
 }
 
 function saveAllChanges() {
-  const hasRowChanges = Object.keys(pendingRowChanges).length > 0;
-  const hasDeletions = Object.keys(pendingDeletions).length > 0;
-  if (!hasRowChanges && !hasDeletions) return;
+  if (Object.keys(pendingRowChanges).length === 0) return;
 
   // Edits: date/project/work type/category/hours all change together.
   for (const { date, emp, oldProj, oldWt, oldCat, newDate, newProj, newWt, newCat, hours } of Object.values(pendingRowChanges)) {
@@ -1530,18 +1556,9 @@ function saveAllChanges() {
     localStorage.setItem(getStorageKey(newDate), JSON.stringify(newDayData));
   }
 
-  // Deletions.
-  for (const { date, emp, proj, wt, cat } of Object.values(pendingDeletions)) {
-    const dayData = JSON.parse(localStorage.getItem(getStorageKey(date))) || {};
-    ['Office', 'Shop', 'Travel', 'Onsite', 'OnsiteP'].forEach(ht => {
-      delete dayData[`${emp}|${proj}|${ht}|${wt}|${cat}`];
-    });
-    localStorage.setItem(getStorageKey(date), JSON.stringify(dayData));
-  }
 
   backupData();
   pendingRowChanges = {};
-  pendingDeletions = {};
   updateUnifiedSaveVisibility();
   updateSummaryView();
 }
@@ -1711,7 +1728,7 @@ function updateSummaryView() {
               <td style="padding: 8px; text-align: right; font-weight: 600;">${rowTotal.toFixed(2)}</td>
               <td class="rowActions" style="padding: 8px; text-align: center; white-space: nowrap;">
                 <button type="button" onclick="editRow(this.closest('tr'))" title="Edit this entry (project, work type, remarks, hours)" style="width:26px; height:26px; border:1px solid #ccc; border-radius:4px; background:#fff; cursor:pointer; margin-right:4px;">✎</button>
-                <button type="button" onclick="stageDeleteRow(this.closest('tr'))" title="Delete this entry" style="width:26px; height:26px; border:1px solid #e57373; border-radius:4px; background:#fff; color:#c62828; cursor:pointer;">🗑</button>
+                <button type="button" onclick="deleteRowNow(this.closest('tr'))" title="Delete this entry" style="width:26px; height:26px; border:1px solid #e57373; border-radius:4px; background:#fff; color:#c62828; cursor:pointer;">🗑</button>
               </td>
             </tr>`;
           });
@@ -1753,7 +1770,6 @@ function updateSummaryView() {
   });
   
   pendingRowChanges = {};
-  pendingDeletions = {};
   updateUnifiedSaveVisibility();
 }
 
