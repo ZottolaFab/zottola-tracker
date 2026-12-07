@@ -88,8 +88,9 @@ button.btn-orange { background: #FF9800; color: white; border: none; }
 @keyframes syncspin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 /* Bottom slider bar: fixed horizontal scroll bar that mirrors whatever is scrolling sideways on the current tab */
 body { padding-bottom: 36px; }
-#bottomScrollBar { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 26px; background: #eceff1; border-top: 1px solid #cfd8dc; overflow-x: scroll; overflow-y: hidden; z-index: 9000; }
+#bottomScrollBar { display: block; position: fixed; left: 0; right: 0; bottom: 0; height: 26px; background: #eceff1; border-top: 1px solid #cfd8dc; overflow-x: scroll; overflow-y: hidden; z-index: 9000; }
 #bottomScrollBar .bsb-inner { height: 1px; }
+#bottomScrollBar.idle { opacity: 0.45; background: #e0e0e0; pointer-events: none; }
 @media print { #bottomScrollBar { display: none !important; } }
 </style>
 </head>
@@ -1689,7 +1690,7 @@ function updateSummaryView() {
 
     // Create table
     empHtml += `<div style="overflow-x: auto; margin-bottom: 1rem;">
-      <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+      <table style="width: 100%; min-width: 1400px; border-collapse: collapse; font-size: 12px;">
         <thead>
           <tr style="background: #f0f0f0; border-bottom: 2px solid #ddd;">
             <th style="padding: 8px; text-align: left; border-right: 1px solid #ddd;">Date</th>
@@ -2663,7 +2664,7 @@ window.addEventListener('beforeunload', function(e) {
 // ---- Bottom slider bar (horizontal scroll) ----
 // Mirrors the horizontal scroll of the first sideways-scrolling area on the
 // active tab (e.g. the Summary table), or the page itself if it overflows.
-// Hidden automatically when nothing needs to scroll sideways.
+// Always visible; greyed out (idle) when nothing needs to scroll sideways.
 (function() {
   const bar = document.getElementById('bottomScrollBar');
   const inner = document.getElementById('bottomScrollInner');
@@ -2698,8 +2699,8 @@ window.addEventListener('beforeunload', function(e) {
       target = t;
       if (target) (target === pageScroller() ? window : target).addEventListener('scroll', onTargetScroll, { passive: true });
     }
-    if (!target) { bar.style.display = 'none'; return; }
-    bar.style.display = 'block';
+    if (!target) { bar.classList.add('idle'); inner.style.width = '0px'; return; }
+    bar.classList.remove('idle');
     inner.style.width = target.scrollWidth + 'px';
     bar.scrollLeft = target.scrollLeft;
   }
