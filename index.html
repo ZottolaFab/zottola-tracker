@@ -86,6 +86,11 @@ button.btn-orange { background: #FF9800; color: white; border: none; }
   margin-top: 12px; font-weight: 600; color: #444; font-size: 14px;
 }
 @keyframes syncspin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+/* Bottom slider bar: fixed horizontal scroll bar that mirrors whatever is scrolling sideways on the current tab */
+body { padding-bottom: 36px; }
+#bottomScrollBar { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 26px; background: #eceff1; border-top: 1px solid #cfd8dc; overflow-x: scroll; overflow-y: hidden; z-index: 9000; }
+#bottomScrollBar .bsb-inner { height: 1px; }
+@media print { #bottomScrollBar { display: none !important; } }
 </style>
 </head>
 <body>
@@ -328,6 +333,8 @@ button.btn-orange { background: #FF9800; color: white; border: none; }
     </div>
   </div>
 </div>
+
+<div id="bottomScrollBar" aria-label="Horizontal scroll"><div class="bsb-inner" id="bottomScrollInner"></div></div>
 
 <script>
 const defaultProjects = [
@@ -2652,6 +2659,63 @@ window.addEventListener('beforeunload', function(e) {
     e.returnValue = '';
   }
 });
+
+// ---- Bottom slider bar (horizontal scroll) ----
+// Mirrors the horizontal scroll of the first sideways-scrolling area on the
+// active tab (e.g. the Summary table), or the page itself if it overflows.
+// Hidden automatically when nothing needs to scroll sideways.
+(function() {
+  const bar = document.getElementById('bottomScrollBar');
+  const inner = document.getElementById('bottomScrollInner');
+  if (!bar || !inner) return;
+  let target = null, syncing = false, pending = false;
+
+  function pageScroller() { return document.scrollingElement || document.documentElement; }
+
+  function findTarget() {
+    const active = document.querySelector('.tab-content.active');
+    if (active) {
+      const els = active.querySelectorAll('div');
+      for (const el of els) {
+        if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' && el.clientWidth > 0) return el;
+      }
+    }
+    const ps = pageScroller();
+    return ps.scrollWidth > ps.clientWidth + 1 ? ps : null;
+  }
+
+  function onTargetScroll() {
+    if (syncing || !target) return;
+    syncing = true; bar.scrollLeft = target.scrollLeft;
+    requestAnimationFrame(() => { syncing = false; });
+  }
+
+  function refresh() {
+    pending = false;
+    const t = findTarget();
+    if (t !== target) {
+      if (target) (target === pageScroller() ? window : target).removeEventListener('scroll', onTargetScroll);
+      target = t;
+      if (target) (target === pageScroller() ? window : target).addEventListener('scroll', onTargetScroll, { passive: true });
+    }
+    if (!target) { bar.style.display = 'none'; return; }
+    bar.style.display = 'block';
+    inner.style.width = target.scrollWidth + 'px';
+    bar.scrollLeft = target.scrollLeft;
+  }
+
+  function schedule() { if (!pending) { pending = true; requestAnimationFrame(refresh); } }
+
+  bar.addEventListener('scroll', function() {
+    if (syncing || !target) return;
+    syncing = true; target.scrollLeft = bar.scrollLeft;
+    requestAnimationFrame(() => { syncing = false; });
+  }, { passive: true });
+
+  window.addEventListener('resize', schedule);
+  new MutationObserver(schedule).observe(document.querySelector('.container'), { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+  schedule();
+})();
 
 init();
 </script>
