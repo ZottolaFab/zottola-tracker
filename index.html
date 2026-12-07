@@ -86,16 +86,12 @@ button.btn-orange { background: #FF9800; color: white; border: none; }
   margin-top: 12px; font-weight: 600; color: #444; font-size: 14px;
 }
 @keyframes syncspin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-/* Bottom slider bar: custom always-visible slider that drives whatever scrolls sideways on the current tab */
-body { padding-bottom: 56px; }
-#bottomScrollBar { display: flex; align-items: center; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; height: 44px; padding: 0 10px; background: #eceff1; border-top: 1px solid #b0bec5; z-index: 9000; user-select: none; -webkit-user-select: none; touch-action: none; }
-#bottomScrollBar .bsb-btn { flex: 0 0 auto; width: 36px; height: 32px; padding: 0; border: 1px solid #90a4ae; border-radius: 4px; background: #fff; font-size: 14px; line-height: 1; cursor: pointer; }
-#bottomScrollBar .bsb-track { position: relative; flex: 1 1 auto; height: 18px; background: #cfd8dc; border-radius: 9px; cursor: pointer; }
-#bottomScrollBar .bsb-thumb { position: absolute; top: 0; left: 0; height: 18px; min-width: 40px; width: 100%; background: #1565c0; border-radius: 9px; cursor: grab; }
-#bottomScrollBar.idle { opacity: 0.45; }
-#bottomScrollBar.idle .bsb-thumb { background: #90a4ae; cursor: default; }
-#bottomScrollBar.idle .bsb-btn, #bottomScrollBar.idle .bsb-track { pointer-events: none; }
-@media print { #bottomScrollBar { display: none !important; } }
+/* Blue scrollbars (vertical + horizontal) */
+* { scrollbar-color: #1565c0 #dbe6f5; }
+::-webkit-scrollbar { width: 14px; height: 14px; }
+::-webkit-scrollbar-track { background: #dbe6f5; }
+::-webkit-scrollbar-thumb { background: #1565c0; border-radius: 7px; border: 2px solid #dbe6f5; }
+::-webkit-scrollbar-thumb:hover { background: #0d47a1; }
 </style>
 </head>
 <body>
@@ -337,12 +333,6 @@ body { padding-bottom: 56px; }
       <button onclick="cancelRestore()" style="flex: 1; padding: 12px; background: #999; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;">CANCEL</button>
     </div>
   </div>
-</div>
-
-<div id="bottomScrollBar" aria-label="Horizontal slider">
-  <button type="button" class="bsb-btn" id="bsbLeft" title="Scroll left">◀</button>
-  <div class="bsb-track" id="bsbTrack"><div class="bsb-thumb" id="bsbThumb"></div></div>
-  <button type="button" class="bsb-btn" id="bsbRight" title="Scroll right">▶</button>
 </div>
 
 <script>
@@ -2668,96 +2658,6 @@ window.addEventListener('beforeunload', function(e) {
     e.returnValue = '';
   }
 });
-
-// ---- Bottom slider bar (horizontal scroll) ----
-// Custom slider (works on touch tablets too, where native scrollbars hide).
-// Drives the first sideways-scrolling area on the active tab (e.g. the
-// Summary table), or the page itself. Always visible; greyed out (idle)
-// when nothing needs to scroll sideways.
-(function() {
-  const bar = document.getElementById('bottomScrollBar');
-  const track = document.getElementById('bsbTrack');
-  const thumb = document.getElementById('bsbThumb');
-  const btnL = document.getElementById('bsbLeft');
-  const btnR = document.getElementById('bsbRight');
-  if (!bar || !track || !thumb) return;
-  let target = null, pending = false, dragging = false, dragStartX = 0, dragStartLeft = 0;
-
-  function pageScroller() { return document.scrollingElement || document.documentElement; }
-  function scrollTarget(t, x) { if (t === pageScroller()) window.scrollTo(x, window.scrollY); else t.scrollLeft = x; }
-
-  function findTarget() {
-    const active = document.querySelector('.tab-content.active');
-    if (active) {
-      for (const el of active.querySelectorAll('div')) {
-        if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible') return el;
-      }
-    }
-    const ps = pageScroller();
-    return ps.scrollWidth > ps.clientWidth + 1 ? ps : null;
-  }
-
-  function maxScroll() { return target ? target.scrollWidth - target.clientWidth : 0; }
-
-  function paintThumb() {
-    if (!target) { thumb.style.width = '100%'; thumb.style.left = '0px'; return; }
-    const tw = track.clientWidth;
-    const w = Math.max(40, tw * target.clientWidth / target.scrollWidth);
-    const max = maxScroll();
-    thumb.style.width = w + 'px';
-    thumb.style.left = (max > 0 ? (target.scrollLeft / max) * (tw - w) : 0) + 'px';
-  }
-
-  function onTargetScroll() { if (!dragging) paintThumb(); }
-
-  function refresh() {
-    pending = false;
-    const t = findTarget();
-    if (t !== target) {
-      if (target) (target === pageScroller() ? window : target).removeEventListener('scroll', onTargetScroll);
-      target = t;
-      if (target) (target === pageScroller() ? window : target).addEventListener('scroll', onTargetScroll, { passive: true });
-    }
-    bar.classList.toggle('idle', !target);
-    paintThumb();
-  }
-  function schedule() { if (!pending) { pending = true; requestAnimationFrame(refresh); } }
-
-  // Drag the thumb
-  thumb.addEventListener('pointerdown', function(e) {
-    if (!target) return;
-    dragging = true; dragStartX = e.clientX; dragStartLeft = parseFloat(thumb.style.left) || 0;
-    thumb.setPointerCapture(e.pointerId); e.preventDefault(); e.stopPropagation();
-  });
-  thumb.addEventListener('pointermove', function(e) {
-    if (!dragging || !target) return;
-    const tw = track.clientWidth, w = thumb.offsetWidth, room = tw - w;
-    const left = Math.min(room, Math.max(0, dragStartLeft + (e.clientX - dragStartX)));
-    thumb.style.left = left + 'px';
-    scrollTarget(target, room > 0 ? (left / room) * maxScroll() : 0);
-  });
-  function endDrag() { dragging = false; }
-  thumb.addEventListener('pointerup', endDrag);
-  thumb.addEventListener('pointercancel', endDrag);
-
-  // Click on the track: jump there
-  track.addEventListener('pointerdown', function(e) {
-    if (!target || e.target === thumb) return;
-    const rect = track.getBoundingClientRect(), w = thumb.offsetWidth, room = rect.width - w;
-    const left = Math.min(room, Math.max(0, e.clientX - rect.left - w / 2));
-    scrollTarget(target, room > 0 ? (left / room) * maxScroll() : 0);
-    paintThumb();
-  });
-
-  // Arrow buttons
-  function nudge(dir) { if (target) { scrollTarget(target, target.scrollLeft + dir * Math.max(120, target.clientWidth * 0.25)); paintThumb(); } }
-  btnL.addEventListener('click', () => nudge(-1));
-  btnR.addEventListener('click', () => nudge(1));
-
-  window.addEventListener('resize', schedule);
-  new MutationObserver(schedule).observe(document.querySelector('.container'), { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
-  schedule();
-})();
 
 init();
 </script>
